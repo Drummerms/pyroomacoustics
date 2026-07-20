@@ -153,16 +153,28 @@ def simulate_array_coverage(
     fs: int = 16000,
     max_order: int = 6,
     air_absorption: bool = True,
+    element_downtilts_deg: Optional[list[float]] = None,
+    element_heights_m: Optional[list[float]] = None,
 ) -> dict:
     """Estimate SPL coverage ("throw") of a loudspeaker line array in a room.
 
-    Models a vertical hang of num_elements coherently driven loudspeakers
-    stacked element_spacing_m apart around array_center inside a rectangular
-    room room_dim=[x, y, z]. All elements share one first-order directivity
-    pattern aimed at aim_azimuth_deg (0 = toward +x) with aim_downtilt_deg of
-    downward tilt. The listener line runs from listener_start to listener_end
-    (e.g. front row to back row at ear height) with num_positions evaluation
-    points.
+    Models a hang of num_elements coherently driven loudspeakers around
+    array_center inside a rectangular room room_dim=[x, y, z]. By default the
+    hang is a straight vertical stack, element_spacing_m apart, with one
+    first-order directivity pattern aimed at aim_azimuth_deg (0 = toward +x)
+    and aim_downtilt_deg of downward tilt. The listener line runs from
+    listener_start to listener_end (e.g. front row to back row at ear height)
+    with num_positions evaluation points.
+
+    For a splayed (J) array, pass element_downtilts_deg: one absolute downward
+    SITE angle per box, TOP box first — exactly what prediction software (e.g.
+    EVA PREVIEW, ArrayCalc) reports; do NOT pass incremental box-to-box splay.
+    Optionally add element_heights_m (per-box cabinet front heights, top
+    first, e.g. a taller sub above shorter full-range boxes). Boxes are
+    chained down the curve like a rigging calculator, so identical angles in
+    the list model a mechanically tilted straight hang. If only one list is
+    given, the other dimension falls back to element_spacing_m /
+    aim_downtilt_deg.
 
     Returns, per position: the distance along the line and from the array, and
     two relative SPL values in dB referenced to the FIRST listener position —
@@ -186,6 +198,8 @@ def simulate_array_coverage(
         fs=fs,
         max_order=max_order,
         air_absorption=air_absorption,
+        element_downtilts_deg=element_downtilts_deg,
+        element_heights_m=element_heights_m,
     )
 
 

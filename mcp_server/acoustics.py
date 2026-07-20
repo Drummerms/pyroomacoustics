@@ -564,6 +564,56 @@ def _make_directivity(pattern, aim_azimuth_deg, aim_downtilt_deg):
     return _PATTERN_CLASSES[pattern](orientation)
 
 
+def _check_float_list(values, name, n, lo, hi):
+    """Validate a per-element list of exactly ``n`` finite numbers in [lo, hi]."""
+    if not isinstance(values, (list, tuple)) or len(values) != n:
+        raise ValueError(
+            f"{name} must be a list of exactly num_elements={n} numbers "
+            f"(top box first), got {values!r}."
+        )
+    out = []
+    for v in values:
+        if (
+            isinstance(v, bool)
+            or not isinstance(v, (int, float, np.integer, np.floating))
+            or not np.isfinite(v)
+        ):
+            raise ValueError(f"{name} entries must be finite numbers, got {v!r}.")
+        f = float(v)
+        if not lo <= f <= hi:
+            raise ValueError(f"{name} entries must be between {lo} and {hi}, got {f}.")
+        out.append(f)
+    return out
+
+
+def _chained_elements(center, tilts_deg, heights_m, aim_azimuth_deg):
+    """Element centers for a splayed (J) hang, chained top box first.
+
+    Models the hang as rigid segments, the same abstraction array-prediction
+    software uses: box ``i`` is a segment of length ``heights_m[i]`` tilted
+    ``tilts_deg[i]`` degrees from vertical toward ``aim_azimuth_deg``; each
+    segment starts where the previous one ends and the box center is the
+    segment midpoint. The chain is finally translated so the centroid of the
+    centers lands on ``center``.
+
+    Returns
+    -------
+    tuple of ndarray
+        ``(centers, joints)`` with shapes ``(n, 3)`` and ``(n + 1, 3)``.
+    """
+    az = np.radians(float(aim_azimuth_deg))
+    t = np.radians(np.asarray(tilts_deg, dtype=float))
+    h = np.asarray(heights_m, dtype=float)
+    dirs = np.stack(
+        [np.sin(t) * np.cos(az), np.sin(t) * np.sin(az), -np.cos(t)], axis=1
+    )
+    steps = dirs * h[:, None]
+    joints = np.vstack([np.zeros(3), np.cumsum(steps, axis=0)])
+    centers = joints[:-1] + steps / 2.0
+    shift = center - centers.mean(axis=0)
+    return centers + shift, joints + shift
+
+
 def simulate_array_coverage(
     room_dim,
     array_center,
@@ -579,14 +629,26 @@ def simulate_array_coverage(
     fs=16000,
     max_order=6,
     air_absorption=True,
+    element_downtilts_deg=None,
+    element_heights_m=None,
 ):
-    """SPL coverage of a vertical loudspeaker line array along a listener line.
+    """SPL coverage of a loudspeaker line array along a listener line.
 
-    Places ``num_elements`` coherently driven point sources stacked vertically
-    around ``array_center``, all aimed at ``aim_azimuth_deg`` (0 = +x
-    direction) with ``aim_downtilt_deg`` of downward tilt, then evaluates the
-    energy received at ``num_positions`` points spaced evenly from
-    ``listener_start`` to ``listener_end``.
+    Places ``num_elements`` coherently driven point sources hung around
+    ``array_center``, aimed at ``aim_azimuth_deg`` (0 = +x direction), then
+    evaluates the energy received at ``num_positions`` points spaced evenly
+    from ``listener_start`` to ``listener_end``.
+
+    Straight hang (default): elements are stacked vertically
+    ``element_spacing_m`` apart and share ``aim_downtilt_deg``.
+
+    Splayed (J) hang: pass ``element_downtilts_deg`` — one absolute downward
+    SITE angle per box, TOP box first, exactly as array-prediction software
+    reports (not incremental splay) — and optionally ``element_heights_m``
+    (per-box cabinet front heights, top first). Boxes are then chained down
+    the curve like a rigging calculator, so uniform angles model a
+    mechanically tilted straight hang. If only one list is given, the other
+    dimension falls back to ``aim_downtilt_deg`` / ``element_spacing_m``.
 
     Returns per-position relative SPL in dB for two conditions: direct sound
     only (reflection order 0 — the standard coverage/"throw" metric) and total
@@ -630,17 +692,48 @@ def simulate_array_coverage(
             "listener_start and listener_end must be at least 0.1 m apart."
         )
 
-    spacing = element_spacing_m if n_el > 1 else 0.0
-    z_off = (np.arange(n_el) - (n_el - 1) / 2.0) * spacing
-    elements = center[None, :] + np.stack(
-        [np.zeros(n_el), np.zeros(n_el), z_off], axis=1
-    )
-    _check_inside_shoebox(
-        elements,
-        dim,
-        f"array element (hang of {n_el} elements, {spacing} m apart,"
-        f" centered at {[float(v) for v in center]})",
-    )
+    use_chain = element_downtilts_deg is not None or element_heights_m is not None
+    if use_chain:
+        if element_downtilts_deg is not None:
+            tilts = _check_float_list(
+                element_downtilts_deg, "element_downtilts_deg", n_el, -89.0, 89.0
+            )
+        else:
+            tilts = [float(aim_downtilt_deg)] * n_el
+        if element_heights_m is not None:
+            heights = _check_float_list(
+                element_heights_m, "element_heights_m", n_el, 0.001, 10.0
+            )
+        else:
+            heights = _check_float_list(
+                [element_spacing_m] * n_el,
+                "element_spacing_m (used as per-element height)",
+                n_el,
+                0.001,
+                10.0,
+            )
+        spacing = 0.0  # geometry comes from the heights list instead
+        elements, joints = _chained_elements(center, tilts, heights, aim_azimuth_deg)
+        _check_inside_shoebox(
+            np.vstack([elements, joints]),
+            dim,
+            f"array element (splayed hang of {n_el} elements centered at "
+            f"{[float(v) for v in center]})",
+        )
+    else:
+        tilts = [float(aim_downtilt_deg)] * n_el
+        heights = None
+        spacing = element_spacing_m if n_el > 1 else 0.0
+        z_off = (np.arange(n_el) - (n_el - 1) / 2.0) * spacing
+        elements = center[None, :] + np.stack(
+            [np.zeros(n_el), np.zeros(n_el), z_off], axis=1
+        )
+        _check_inside_shoebox(
+            elements,
+            dim,
+            f"array element (hang of {n_el} elements, {spacing} m apart,"
+            f" centered at {[float(v) for v in center]})",
+        )
 
     t = np.linspace(0.0, 1.0, n_pos)
     mics = start[None, :] + t[:, None] * line[None, :]
@@ -654,12 +747,10 @@ def simulate_array_coverage(
             max_order=order,
             air_absorption=bool(air_absorption),
         )
-        for p in elements:
+        for p, tilt in zip(elements, tilts):
             room.add_source(
                 p.tolist(),
-                directivity=_make_directivity(
-                    element_pattern, aim_azimuth_deg, aim_downtilt_deg
-                ),
+                directivity=_make_directivity(element_pattern, aim_azimuth_deg, tilt),
             )
         room.add_microphone_array(mics.T)
         room.compute_rir()
@@ -694,17 +785,26 @@ def simulate_array_coverage(
         }
         for i in range(n_pos)
     ]
+    array_meta = {
+        "num_elements": n_el,
+        "element_pattern": element_pattern,
+        "bottom_z_m": round(float(np.min(elements[:, 2])), 3),
+        "top_z_m": round(float(np.max(elements[:, 2])), 3),
+        "aim_azimuth_deg": float(aim_azimuth_deg),
+    }
+    if use_chain:
+        array_meta["element_downtilts_deg"] = [round(v, 2) for v in tilts]
+        array_meta["element_heights_m"] = [round(v, 3) for v in heights]
+        array_meta["element_positions_m"] = [
+            [round(float(v), 3) for v in p] for p in elements
+        ]
+    else:
+        array_meta["element_spacing_m"] = float(spacing)
+        array_meta["aim_downtilt_deg"] = float(aim_downtilt_deg)
+
     return {
         "coverage": coverage,
-        "array": {
-            "num_elements": n_el,
-            "element_pattern": element_pattern,
-            "element_spacing_m": float(spacing),
-            "bottom_z_m": round(float(elements[0, 2]), 3),
-            "top_z_m": round(float(elements[-1, 2]), 3),
-            "aim_azimuth_deg": float(aim_azimuth_deg),
-            "aim_downtilt_deg": float(aim_downtilt_deg),
-        },
+        "array": array_meta,
         "simulation": {
             "fs_hz": fs,
             "max_order": mo,

@@ -93,6 +93,12 @@ claude mcp add pyroomacoustics -- \
 - **Line-array behavior is emergent:** the elements are driven coherently, so
   near-field cylindrical spreading (< 6 dB per distance doubling) and comb
   effects arise from the physics of the stacked sources themselves.
+- **Splayed (J) arrays:** pass `element_downtilts_deg` — one absolute site
+  angle per box, top box first, exactly what prediction software (EVA
+  PREVIEW, ArrayCalc, Soundvision) reports — and optionally
+  `element_heights_m` for per-box cabinet heights (e.g. a sub above shorter
+  full-range boxes). Boxes are chained down the curve like a rigging
+  calculator; identical angles model a mechanically tilted straight hang.
 - **Element patterns are idealized** first-order families (cardioid etc.).
   Real cabinet/waveguide HF beaming and per-element gain/delay shading are
   not modeled; treat results as coverage sanity checks, not ArrayCalc/
@@ -102,8 +108,8 @@ claude mcp add pyroomacoustics -- \
   overestimates in dead rooms; Eyring is better as absorption grows.
 - **Impulse responses are unnormalized float32** research data. Some media
   players won't play float wavs; numpy/scipy/librosa read them fine.
-- v1 deliberately excludes: curved/J arrays, per-element delay/gain, 2D seat
-  grids, measured (SOFA) loudspeaker directivities.
+- Still excluded: per-element delay/gain shading, 2D seat grids, measured
+  (SOFA) loudspeaker directivities.
 
 ## Tests
 
