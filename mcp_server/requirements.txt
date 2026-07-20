@@ -1,0 +1,4 @@
+mcp>=1.2
+pyroomacoustics>=0.8.0
+numpy
+scipy
