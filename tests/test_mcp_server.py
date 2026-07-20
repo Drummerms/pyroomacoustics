@@ -289,6 +289,126 @@ def test_coverage_validation_errors():
         )
 
 
+def test_coverage_splay_zero_matches_legacy():
+    # A zero-tilt chain with uniform heights must reproduce the legacy
+    # straight vertical hang exactly (same element set, same energies).
+    kwargs = dict(
+        room_dim=[20.0, 12.0, 8.0],
+        array_center=[1.5, 6.0, 3.0],
+        listener_start=[3.0, 6.0, 1.5],
+        listener_end=[18.0, 6.0, 1.5],
+        num_elements=4,
+        element_pattern="cardioid",
+        aim_downtilt_deg=0.0,
+        num_positions=5,
+        materials=0.4,
+        fs=8000,
+        max_order=1,
+        air_absorption=False,
+    )
+    legacy = acoustics.simulate_array_coverage(element_spacing_m=0.35, **kwargs)
+    chain = acoustics.simulate_array_coverage(
+        element_downtilts_deg=[0.0, 0.0, 0.0, 0.0],
+        element_heights_m=[0.35] * 4,
+        **kwargs,
+    )
+    for a, b in zip(legacy["coverage"], chain["coverage"]):
+        assert b["direct_spl_db"] == pytest.approx(a["direct_spl_db"], abs=0.02)
+        assert b["total_spl_db"] == pytest.approx(a["total_spl_db"], abs=0.02)
+    # Chained-path metadata: top box first, same extremes as the legacy hang.
+    pos = chain["array"]["element_positions_m"]
+    assert len(pos) == 4
+    assert pos[0][2] > pos[-1][2]
+    assert chain["array"]["top_z_m"] == pytest.approx(
+        legacy["array"]["top_z_m"], abs=1e-3
+    )
+    assert chain["array"]["bottom_z_m"] == pytest.approx(
+        legacy["array"]["bottom_z_m"], abs=1e-3
+    )
+    assert chain["array"]["element_downtilts_deg"] == [0.0, 0.0, 0.0, 0.0]
+
+
+def test_coverage_splay_tilt_reduces_back_level():
+    # Uniform mechanical tilt aims both the patterns AND the line geometry
+    # downward, taking energy away from the back row.
+    base = dict(
+        room_dim=[30.0, 15.0, 9.0],
+        array_center=[1.5, 7.5, 5.0],
+        listener_start=[3.0, 7.5, 1.2],
+        listener_end=[28.0, 7.5, 1.2],
+        num_elements=4,
+        element_heights_m=[0.5] * 4,
+        element_pattern="cardioid",
+        num_positions=6,
+        materials=0.9,
+        fs=8000,
+        max_order=0,
+        air_absorption=False,
+    )
+    flat = acoustics.simulate_array_coverage(element_downtilts_deg=[0.0] * 4, **base)
+    steep = acoustics.simulate_array_coverage(element_downtilts_deg=[45.0] * 4, **base)
+    # A strong mechanical tilt must steepen the decay toward the back row.
+    assert (
+        steep["coverage"][-1]["direct_spl_db"]
+        < flat["coverage"][-1]["direct_spl_db"] - 1.0
+    )
+    # And the chained geometry must actually lean the hang: the top box moves
+    # upstage (-x) of the bottom box when tilting forward/down.
+    top, bottom = (
+        steep["array"]["element_positions_m"][0],
+        steep["array"]["element_positions_m"][-1],
+    )
+    assert top[0] < bottom[0]
+
+
+def test_coverage_splay_mixed_heights_span():
+    # The 2151D-over-2082S case: a taller box above shorter ones.
+    heights = [0.93, 0.514, 0.514, 0.514, 0.514]
+    res = acoustics.simulate_array_coverage(
+        room_dim=[20.0, 12.0, 8.0],
+        array_center=[1.5, 6.0, 4.0],
+        listener_start=[3.0, 6.0, 1.2],
+        listener_end=[18.0, 6.0, 1.2],
+        num_elements=5,
+        element_downtilts_deg=[0.0] * 5,
+        element_heights_m=heights,
+        element_pattern="omni",
+        num_positions=3,
+        materials=0.9,
+        fs=8000,
+        max_order=0,
+        air_absorption=False,
+    )
+    span = res["array"]["top_z_m"] - res["array"]["bottom_z_m"]
+    expected = sum(heights) - (heights[0] + heights[-1]) / 2.0
+    assert span == pytest.approx(expected, abs=1e-3)
+    assert res["array"]["element_heights_m"] == pytest.approx(heights)
+
+
+def test_coverage_splay_validation_errors():
+    base = dict(
+        room_dim=[10.0, 10.0, 5.0],
+        array_center=[5.0, 5.0, 2.5],
+        listener_start=[2.0, 5.0, 1.5],
+        listener_end=[8.0, 5.0, 1.5],
+        num_elements=3,
+    )
+    # Wrong list length.
+    with pytest.raises(ValueError, match="element_downtilts_deg"):
+        acoustics.simulate_array_coverage(element_downtilts_deg=[0.0, 5.0], **base)
+    # Non-positive height.
+    with pytest.raises(ValueError, match="element_heights_m"):
+        acoustics.simulate_array_coverage(element_heights_m=[0.5, 0.0, 0.5], **base)
+    # Tilt out of range.
+    with pytest.raises(ValueError, match="element_downtilts_deg"):
+        acoustics.simulate_array_coverage(
+            element_downtilts_deg=[0.0, 95.0, 0.0], **base
+        )
+    # Chain taller than the room.
+    with pytest.raises(ValueError, match="array element"):
+        acoustics.simulate_array_coverage(element_heights_m=[1.8, 1.8, 1.8], **base)
+
+
 def test_server_exposes_exactly_four_tools():
     pytest.importorskip("mcp")
     import asyncio
